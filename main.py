@@ -1,6 +1,16 @@
+import re
+
 from command import process_command
 from voice import speak, set_voice, listen_for_command, listen_for_wakeWord
 from memory import clear_history
+
+
+EXIT_WORDS = {"stop", "goodbye", "bye", "exit", "quit", "shutdown"}
+
+
+def is_exit_command(command):
+    # Whole words only, so e.g. "stopwatch" doesn't end the session.
+    return bool(EXIT_WORDS & set(re.findall(r"[a-z']+", command.lower())))
 
 
 def main():
@@ -26,13 +36,11 @@ def main():
         while True:
             command = listen_for_command(name)
 
-            EXIT_WORDS = ["stop", "goodbye", "bye", "exit", "quit", "shutdown"]
-
             if command is None:
                 speak("Sorry, I couldn't hear that.")
                 continue
 
-            elif any(word in command.lower() for word in EXIT_WORDS):
+            elif is_exit_command(command):
                 speak(f"Going to sleep. Say 'ORION' or 'EVA' to wake me up again.")
                 clear_history()
                 break

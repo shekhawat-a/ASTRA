@@ -1,0 +1,3 @@
+# Test-only dependency. The unit tests mock all external services and
+# audio hardware, so they need nothing from requirements.txt.
+pytest>=8,<9

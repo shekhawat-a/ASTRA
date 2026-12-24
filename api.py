@@ -1,14 +1,11 @@
 import requests
-import webbrowser
 import os
 import json
-from yt_dlp import YoutubeDL
 from dotenv import load_dotenv
 from deep_translator import GoogleTranslator as gt
 from google import genai
-from google.genai import types
 from groq import Groq
-from memory import get_history, clear_history, add_to_memory
+from memory import get_history, add_to_memory
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -18,6 +15,10 @@ load_dotenv()
 
 SMTP_SERVER = "smtp.gmail.com"
 SMTP_PORT = 587
+HTTP_TIMEOUT = 10  # seconds, for NewsAPI / OpenWeatherMap calls
+GEMINI_MODEL = "gemini-3.1-flash-lite"
+GROQ_MODEL = "llama-3.3-70b-versatile"
+_GEMINI_FALLBACK = "Sorry, I couldn't generate a response right now."
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
@@ -27,18 +28,6 @@ EMAIL_ADDRESS = os.getenv("EMAIL_ADDRESS")
 EMAIL_PASSWORD = os.getenv("EMAIL_PASSWORD")
 
 
-def _extract_text(response):
-    if getattr(response, 'text', None):
-        return response.text
-
-    candidates = getattr(response, 'candidates', None) or []
-    for candidate in candidates:
-        parts = getattr(candidate, 'content', None)
-        parts = getattr(parts, 'parts', []) or []
-        for part in parts:
-            if getattr(part, 'text', None):
-                return part.text
-    return ""
 
 
 
@@ -51,15 +40,16 @@ def translate(command):
 
 def get_news():
     try:
-        url = f"https://newsapi.org/v2/top-headlines?country=us&apiKey={NEWS_API_KEY}"
-        response = requests.get(url)
+        response = requests.get(
+            "https://newsapi.org/v2/top-headlines",
+            params={"country": "us", "apiKey": NEWS_API_KEY},
+            timeout=HTTP_TIMEOUT,
+        )
         if response.status_code == 200:
             data = response.json()
             art = data.get("articles", [])
-            headlines = [article["title"] for article in art[:5]]
-            return headlines
-        else:
-            return f"Failed to retreive headlines: {response.status_code}"
+            return [a["title"] for a in art[:5] if a.get("title")]
+        return [f"Failed to retrieve headlines: {response.status_code}"]
         
     except requests.exceptions.ConnectionError:
         return ["Failed to fetch news. Check your internet connection."]
@@ -73,8 +63,13 @@ def get_news():
 def get_weather(city):
     try:
         city = city.title().strip()
-        url = f"https://api.openweathermap.org/data/2.5/weather?q={city}&appid={WEATHER_API_KEY}&units=metric"
-        response = requests.get(url)
+        response = requests.get(
+            "https://api.openweathermap.org/data/2.5/weather",
+            params={"q": city, "appid": WEATHER_API_KEY, "units": "metric"},
+            timeout=HTTP_TIMEOUT,
+        )
+        if response.status_code != 200:
+            return {"error": f"Could not find weather data for '{city}'."}
         data = response.json()
         return [{"city": city}, data['weather'][0]['description'], data['main']]
         
@@ -88,6 +83,10 @@ def get_weather(city):
         return {"error": f"Weather error: {str(e)}"}
 
 def email(subject, body, recipient):
+    if not EMAIL_ADDRESS or not EMAIL_PASSWORD:
+        return "Email is not configured. Set EMAIL_ADDRESS and EMAIL_PASSWORD in .env."
+    if not recipient:
+        return "Please provide a recipient email address."
     try:
         message = MIMEMultipart()
         message["From"] = EMAIL_ADDRESS
@@ -95,7 +94,7 @@ def email(subject, body, recipient):
         message["Subject"] = subject
         message.attach(MIMEText(body, "html"))
 
-        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
+        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=15) as server:
             server.starttls()
             server.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
             server.sendmail(EMAIL_ADDRESS, recipient, message.as_string())
@@ -110,10 +109,8 @@ def email(subject, body, recipient):
     
     
 def classify_intent(command):
-    client = Groq(
-    api_key= f"{GROQ_API_KEY}",
-    )
     try:
+        client = Groq(api_key=GROQ_API_KEY)
         messages=[
             {
                 # here we are setting instructions for the groq that is why system is used as a role
@@ -126,7 +123,7 @@ def classify_intent(command):
                             If the category is weather, also extract the city name.
                             if category is play, also extract the song name.
                             if category is news and a city or country is mentioned in it, also extract the city or country name.
-                            if category is search, also extract the platforn to search on along with the query to be searched
+                            if category is search, also extract the platform to search on along with the query to be searched
                             if the category is email, extract the recipient email and generate a polished, professional subject line (4-10 words)
                             Always return only valid JSON like this:
                                         Weather in Jaipur
@@ -159,20 +156,24 @@ def classify_intent(command):
             })
         chat_completion = client.chat.completions.create(
             messages = messages,
-            model="llama-3.3-70b-versatile"
+            model=GROQ_MODEL
         )
-        response = chat_completion.choices[0].message.content # it is a str - '{category:knowledge}'
-        return json.loads(response) # it will convert response into dict
+        response = chat_completion.choices[0].message.content
+        # Tolerate markdown fences even though the prompt asks for raw JSON.
+        cleaned = response.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+        result = json.loads(cleaned)
+        allowed = {"play", "weather", "news", "search", "chat", "knowledge", "email"}
+        if not isinstance(result, dict) or result.get("category") not in allowed:
+            return {"category": "chat"}
+        return result
 
     except Exception as e:
         print(f"[Groq Classification Error]: {e}")
         return {"category": "chat"}
 
 def groq_chat(command):
-    client = Groq(
-    api_key= f"{GROQ_API_KEY}",
-    )
     try:
+        client = Groq(api_key=GROQ_API_KEY)
         messages=[
             {
                 "role": "system",
@@ -190,7 +191,7 @@ def groq_chat(command):
         })
         chat_completion = client.chat.completions.create(
             messages = messages,
-            model="llama-3.3-70b-versatile" 
+            model=GROQ_MODEL 
         )
         response = chat_completion.choices[0].message.content
         add_to_memory("user", command)
@@ -202,16 +203,16 @@ def groq_chat(command):
         return "I'm not sure how to respond to that right now."
 
 def gemini_request(prompt):
-    client = genai.Client(
-        api_key = GEMINI_API_KEY
-    )
-
-    response = client.models.generate_content(
-        model="gemini-3.1-flash-lite",
-        contents=prompt,
-    )
-
-    return response.text
+    try:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt,
+        )
+        return response.text or _GEMINI_FALLBACK
+    except Exception as e:
+        print(f"[Gemini Error]: {e}")
+        return _GEMINI_FALLBACK
 
 def interpret_weather(data, command):
     if isinstance(data, dict) and "error" in data:
@@ -299,9 +300,11 @@ def generate_email(subject, recipient):
                 Output ONLY raw HTML. No conversational filler. No subject line. NO markdown (use <b>, <br>, <p>, <ul> instead)
             """
     body = gemini_request(prompt)
+    if not body or body == _GEMINI_FALLBACK:
+        return "I couldn't generate the email body, so nothing was sent."
     result = email(subject, body, recipient)
 
     add_to_memory("user", f"send an email to {recipient} with subject '{subject}'")
-    add_to_memory("assistant", f"Email sent to {recipient} with subject '{subject}'")
+    add_to_memory("assistant", result)  # record what actually happened
 
     return result

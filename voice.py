@@ -1,23 +1,29 @@
+import time
+
 import speech_recognition as sr
 import pyttsx3
 
 r = sr.Recognizer()
 engine = pyttsx3.init()
-voices = engine.getProperty("voices")
-cv = voices[0].id  #cv = current voice(david)
+voices = engine.getProperty("voices") or []
+cv = voices[0].id if voices else None  # cv = current voice
 
 def speak(text):
-    engine.setProperty("voice",cv)
+    if cv:
+        engine.setProperty("voice", cv)
     engine.say(text)
     print(text)
     engine.runAndWait()
 
 def set_voice(name):
     global cv
-    if "orion" in name.lower():
-        cv = voices[0].id
-    elif "eva" in name.lower():
+    if not voices:
+        cv = None
+    elif "eva" in name.lower() and len(voices) > 1:
         cv = voices[1].id
+    elif "orion" in name.lower() or "eva" in name.lower():
+        # Single-voice systems: EVA falls back to the only voice available.
+        cv = voices[0].id
 
 def listen_for_wakeWord():
     while True:
@@ -35,6 +41,7 @@ def listen_for_wakeWord():
 
         except sr.RequestError:
             speak("No internet connection")
+            time.sleep(2)
 
 def listen_for_command(name):
     while True:

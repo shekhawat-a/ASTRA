@@ -1,264 +1,75 @@
-# ASTRA — AI Voice Assistant
+Markdown# ASTRA — AI Voice Assistant
 
-> A voice-activated AI assistant built in Python that understands natural language, remembers conversations, and routes commands intelligently between multiple LLMs.
-
----
-
-## What is ASTRA?
-
-ASTRA is a personal AI voice assistant that you talk to — just say **"Jarvis"** or **"Emma"** to wake it up, speak your command, and it responds out loud. It can answer questions, play music, fetch live weather and news, search the web, open websites, send emails, and hold multi-turn conversations — all without you touching a keyboard.
-
-Under the hood, it uses a three-layer routing system: direct keyword matching for simple actions, Groq (Llama 3.3 70B) for fast intent classification and casual chat, and Gemini for intelligent summarization and knowledge queries. Conversation memory persists across turns within a session, enabling contextual follow-up questions.
-
----
+A voice-activated personal assistant built in Python. Say **"Orion"** or **"EVA"** to wake it, speak a command, and it answers out loud. ASTRA routes each command between two LLMs — Groq (Llama 3.3 70B) for fast intent classification and casual chat, and Google Gemini for knowledge answers, summarisation, and email drafting — alongside live APIs for weather and news.
 
 ## Features
 
-- 🎙️ **Wake word detection** — activates on "Jarvis" or "Emma" with distinct voice personas
-- 🧠 **LLM-powered intent routing** — Groq classifies intent, Gemini handles knowledge and summarization
-- 💬 **Conversation memory** — remembers context within a session for natural follow-up questions
-- 🌤️ **Live weather** — fetches real-time weather via OpenWeatherMap and interprets it conversationally
-- 📰 **News summarization** — pulls top headlines via NewsAPI and summarizes them naturally
-- 🎵 **Music playback** — plays any song on YouTube via voice command using yt-dlp
-- 🌐 **Website launcher** — opens YouTube, Google, LinkedIn, Netflix, Spotify, LeetCode and more
-- 🔍 **Web search** — searches Google or YouTube directly from voice
-- 📧 **Voice-commanded email** — send emails via Gmail SMTP using natural language
-- 🗣️ **Bilingual recognition** — understands both English and Hindi commands
-- 🔁 **Persistent session** — stays active until you say "stop", no repeated wake word needed
+- **Two wake-word personas** — "Orion" and "EVA", mapped to the first two text-to-speech voices on the system (EVA falls back to the only voice on single-voice systems). Switching persona clears conversation memory.
+- **LLM intent routing** — Groq classifies every command into `play`, `weather`, `news`, `search`, `chat`, `knowledge`, or `email`, extracting fields such as the city, song, search query/platform, or email recipient/subject as JSON.
+- **Live weather** — OpenWeatherMap data interpreted conversationally by Gemini instead of read out as raw numbers.
+- **News summaries** — top US headlines from NewsAPI, summarised by Gemini in a few spoken sentences.
+- **Music playback** — finds a song on YouTube with `yt-dlp` and opens it in the browser.
+- **Web search and website launcher** — searches Google or YouTube, and opens a fixed list of sites (YouTube, Google, LinkedIn, Gmail, Outlook, Zoho Mail, HackerRank, LeetCode, Netflix, Spotify, Prime Video).
+- **Voice-commanded email** — Groq extracts the recipient and a subject line, Gemini writes the HTML body, and the message is sent over Gmail SMTP (`smtplib`, STARTTLS).
+- **Session memory** — keeps the last 10 exchanges in memory so follow-up questions ("how many centuries does *he* have?") keep their context. Memory clears when the session ends or the persona switches; nothing is persisted to disk.
 
----
+## How routing works
 
-## Architecture
+Every command goes to Groq for classification first. The command is then translated to English (`deep-translator`, auto-detect → English) so the `"open <website>"` check still works if the command was spoken in another language; that check takes precedence over the classified intent.
 
-```
-User speaks
-     ↓
-Wake word detected (Jarvis / Emma)
-     ↓
-listen_for_command()
-     ↓
-┌─────────────────────────────────────────┐
-│           LAYER 1 — Keywords            │
-│  "open", "play", "search" → direct      │
-│  action, no LLM needed                  │
-└──────────────────┬──────────────────────┘
-                   │ no keyword match
-                   ↓
-┌─────────────────────────────────────────┐
-│        LAYER 2 — Groq (Fast)            │
-│  Classifies intent into:                │
-│  weather / news / knowledge /           │
-│  chat / email                           │
-└──────────────────┬──────────────────────┘
-                   ↓
-┌─────────────────────────────────────────┐
-│       LAYER 3 — Route to Handler        │
-│  weather/news → fetch API → Gemini      │
-│  knowledge    → Gemini                  │
-│  chat         → Groq                    │
-│  email        → Gmail SMTP              │
-└─────────────────────────────────────────┘
-```
-
----
-
-## Tech Stack
-
-| Component | Technology |
-|---|---|
-| Language | Python 3.11 |
-| Voice Recognition | SpeechRecognition + Google STT |
-| Text to Speech | pyttsx3 |
-| Fast LLM (chat + routing) | Groq API — Llama 3.3 70B |
-| Smart LLM (knowledge + summarization) | Google Gemini API — Gemini 3.1 Flash Lite |
-| Weather | OpenWeatherMap API |
-| News | NewsAPI |
-| Music | yt-dlp + webbrowser |
-| Email | Gmail SMTP (smtplib) |
-| Translation | deep-translator |
-| Environment | python-dotenv |
-
----
-
-## Project Structure
-
-```
-ASTRA/
-├── main.py        # entry point — wake word loop + session management
-├── voice.py       # speech recognition + text to speech
-├── api.py         # all API calls — Groq, Gemini, Weather, News, Email
-├── command.py     # intent routing + action handlers
-├── memory.py      # conversation history management
-├── .env           # API keys and credentials (not uploaded)
-├── .gitignore     # keeps keys and venv off GitHub
-└── requirements.txt
-```
-
----
-
-## Setup
-
-**1. Clone the repository**
-```bash
-git clone https://github.com/shekhawat-a/ASTRA.git
+```mermaid
+flowchart TD
+    A["Wake word: Orion / EVA<br/>(Google speech recognition)"] --> B["Listen for command"]
+    B --> C["Groq llama-3.3-70b-versatile<br/>classify intent + extract fields"]
+    C --> D["Translate command to English<br/>(for the open-website check)"]
+    D --> E{"Contains 'open'?"}
+    E -->|yes| F["Open matching website<br/>(fixed list)"]
+    E -->|no| G{"Classified intent"}
+    G -->|search| H["Google / YouTube search<br/>in browser"]
+    G -->|play| I["yt-dlp YouTube search,<br/>open first result"]
+    G -->|weather| J["OpenWeatherMap →<br/>Gemini interprets"]
+    G -->|news| K["NewsAPI headlines →<br/>Gemini summarises"]
+    G -->|knowledge| L["Gemini answers<br/>with recent history"]
+    G -->|chat| M["Groq replies<br/>with session history"]
+    G -->|email| N["Groq: recipient + subject<br/>Gemini: HTML body<br/>Gmail SMTP: send"]
+    F --> O["Speak response, stay in session"]
+    H --> O
+    I --> O
+    J --> O
+    K --> O
+    L --> O
+    M --> O
+    N --> O
+    O -->|"stop / bye / exit / quit /<br/>goodbye / shutdown"| A
+    O -->|next command| B
+Why two LLMs?TaskModelWhyIntent classification + field extractionGroq llama-3.3-70b-versatileFast, structured JSON outputCasual conversationGroq llama-3.3-70b-versatileLow latencyKnowledge answersGemini gemini-3.1-flash-liteAnswer qualityWeather interpretation, news summaryGemini gemini-3.1-flash-liteNatural spoken phrasingEmail body writingGemini gemini-3.1-flash-liteHTML copywritingModel names live in api.py as GROQ_MODEL / GEMINI_MODEL constants.Tech stackComponentTechnologyLanguagePython 3.11+Speech recognitionSpeechRecognition + Google Web Speech APIText to speechpyttsx3 (offline, OS voices)Fast LLM (routing + chat)Groq API — Llama 3.3 70BSmart LLM (knowledge, summaries, email)Google Gemini API — Gemini 3.1 Flash LiteWeather / NewsOpenWeatherMap API / NewsAPIMusicyt-dlp + webbrowserEmailGmail SMTP via smtplibTranslationdeep-translatorConfigpython-dotenvProject structureASTRA/
+├── main.py              # wake-word loop, persona/session management
+├── voice.py             # speech recognition + text to speech
+├── command.py           # command routing + action handlers
+├── api.py               # Groq, Gemini, weather, news, email, translation
+├── memory.py            # in-session conversation history (last 10 exchanges)
+├── tests/               # 30 offline unit tests (all external services mocked)
+├── .env.example         # required environment variable names
+├── requirements.txt     # runtime dependencies
+└── requirements-dev.txt
+Setup1. Clone and create a virtual environmentBashgit clone [https://github.com/shekhawat-a/ASTRA.git](https://github.com/shekhawat-a/ASTRA.git)
 cd ASTRA
-```
-
-**2. Create and activate virtual environment**
-```bash
-python -m venv env
-env\Scripts\activate        # Windows
-source env/bin/activate     # Mac/Linux
-```
-
-**3. Install dependencies**
-```bash
-pip install -r requirements.txt
-```
-
-**4. Create your `.env` file**
-```
-GEMINI_API_KEY=your_gemini_key_here
-GROQ_API_KEY=your_groq_key_here
-NEWS_API_KEY=your_news_key_here
-WEATHER_API_KEY=your_weather_key_here
-EMAIL_ADDRESS=your_gmail@gmail.com
-EMAIL_PASSWORD=your_16_char_app_password
-```
-
-**5. Get your free API keys**
-- Gemini → [aistudio.google.com](https://aistudio.google.com)
-- Groq → [console.groq.com](https://console.groq.com)
-- NewsAPI → [newsapi.org](https://newsapi.org)
-- OpenWeatherMap → [openweathermap.org/api](https://openweathermap.org/api)
-
-**6. Set up Gmail App Password (for email feature)**
-
-Gmail requires an App Password to send emails programmatically:
-- Go to [myaccount.google.com](https://myaccount.google.com) → Security
-- Enable **2-Step Verification** (required)
-- Go to **App Passwords** → Create new → Name it "ASTRA"
-- Copy the 16-character password into your `.env` as `EMAIL_PASSWORD`
-
-> Note: Use the App Password — not your regular Gmail password.
-
-**7. Run**
-```bash
-python main.py
-```
-
----
-
-## How to Use
-
-1. Run `python main.py`
-2. Say **"Jarvis"** or **"Emma"** to wake the assistant
-3. Speak your command naturally
-4. Say **"stop"** / **"bye"** / **"exit"** to end the session
-
-**Example commands:**
-```
-"What's the weather in Jaipur?"
+python -m venv .venv
+.venv\Scripts\activate        # Windows
+source .venv/bin/activate     # macOS/Linux
+2. Install dependenciesBashpip install -r requirements.txt
+PyAudio (microphone input) may require system audio libraries on Linux/macOS — e.g. sudo apt install portaudio19-dev on Debian/Ubuntu — before pip install succeeds.3. Configure environment variablesBashcp .env.example .env   # then fill in your own values
+VariableUsed forWhere to get itGEMINI_API_KEYGemini knowledge/summaries/email bodyaistudio.google.comGROQ_API_KEYGroq intent classification + chatconsole.groq.comNEWS_API_KEYNewsAPI headlinesnewsapi.orgWEATHER_API_KEYOpenWeatherMap weatheropenweathermap.org/apiEMAIL_ADDRESSGmail address emails are sent fromYour Gmail accountEMAIL_PASSWORDGmail App Password (not your account password)Google Account → Security → App Passwords (requires 2-Step Verification).env is git-ignored; never commit real keys.4. RunBashpython main.py
+Say "Orion" or "EVA", then speak a command. Say "stop", "bye", "exit", "quit", "goodbye", or "shutdown" to end the session and return to wake-word listening.Example commandsPlaintext"What's the weather in Jaipur?"
 "Play Believer by Imagine Dragons"
 "Open LinkedIn"
 "Search Python tutorials on YouTube"
 "Who is APJ Abdul Kalam?"
 "What's happening in the news today?"
-"Send an email to rahul@gmail.com about tomorrow's meeting"
-"Email john saying happy birthday"
+"Send an email to rahul@example.com about tomorrow's meeting"
 "How are you?"
-```
-
----
-
-## How Email Works
-
-ASTRA uses Gmail SMTP to send emails via voice commands. Groq extracts the recipient, subject, and body directly from your spoken command — no typing required.
-
-```
-You:   "Send an email to rahul@gmail.com about the project deadline"
-
-ASTRA: Groq extracts →
-       recipient: rahul@gmail.com
-       subject:   "project deadline"
-       body:      "about the project deadline"
-
-       Gmail SMTP sends the email
-       ASTRA confirms: "Email sent successfully"
-```
-
-Credentials are stored securely in `.env` and never hardcoded.
-
----
-
-## How Memory Works
-
-ASTRA remembers the last 10 exchanges within a session. This means follow-up questions work naturally:
-
-```
-You:   "Who is Virat Kohli?"
-ASTRA: "Virat Kohli is an Indian cricketer..."
-
-You:   "How many centuries does he have?"
-ASTRA: (knows "he" = Virat Kohli from context)
-       "He has 80 international centuries..."
-
-You:   "Is he married?"
-ASTRA: "Yes, he is married to Anushka Sharma..."
-```
-
-Memory clears automatically when you say "stop" or switch between Jarvis and Emma.
-
----
-
-## Why Two LLMs?
-
-| Task | Model | Reason |
-|---|---|---|
-| Intent classification | Groq (Llama 70B) | Sub-second response, speed critical |
-| Casual conversation | Groq (Llama 70B) | Fast, lightweight |
-| Email extraction | Groq (Llama 70B) | Fast structured JSON output |
-| Weather interpretation | Gemini | Better natural language quality |
-| News summarization | Gemini | Superior summarization |
-| General knowledge | Gemini | More accurate factual responses |
-
----
-
-## Free APIs Only
-
-Every API used in this project has a free tier. Zero cost to run.
-
-| API | Free Limit |
-|---|---|
-| Gemini 3.1 Flash Lite | 500 requests/day |
-| Groq Llama 3.3 70B | 1,000 requests/day |
-| OpenWeatherMap | 1,000 requests/day |
-| NewsAPI | 100 requests/day (dev) |
-| Gmail SMTP | 500 emails/day (free Gmail) |
-
----
-
-## Future Roadmap
-
-- [x] Gmail SMTP — send emails via voice
-- [ ] Gmail API — read and reply to emails via voice
-- [ ] Google Calendar integration — schedule meetings via voice
-- [ ] Flask web UI with microphone button
-- [ ] Persistent memory across sessions
-- [ ] Wake word detection using Porcupine (no internet needed)
-- [ ] WhatsApp integration
-
----
-
-## Built By
-
-**Abhishek Singh Shekhawat**
-B.Tech CSE (AI/ML) — Chandigarh University
-
-[LinkedIn](https://www.linkedin.com/in/shekhawat-abhi/) · [GitHub](https://github.com/shekhawat-a)
-
----
-
-## License
-
-MIT License — free to use, modify, and distribute.
+For email, the recipient's full email address has to be part of the spoken command — ASTRA does not look up contacts.Testing30 offline unit tests mock every external service and audio hardware dependency, so they run with no API keys, network, or microphone:Bashpip install -r requirements-dev.txt
+python -m pytest -q
+# or, with no extra installs:
+python -m unittest discover -s tests -t .
+The suite covers session memory, news/weather success and error paths, intent JSON parsing (including markdown-fenced or invalid model output), email generation/sending hand-off, command routing precedence, search URL encoding, and exit-word matching.Limitations & notesSpeech recognition, both LLMs, weather, news, translation, and email depend on live APIs and free-tier quotas; only text-to-speech (pyttsx3) runs offline.Conversation history is kept in memory only (last 10 exchanges) and resets when exiting or switching personas.Website launching uses a fixed site list, and news currently fetches top US headlines.
